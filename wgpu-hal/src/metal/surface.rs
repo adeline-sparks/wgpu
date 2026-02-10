@@ -6,7 +6,8 @@ use objc2::{
     runtime::ProtocolObject,
     ClassType, Message,
 };
-use objc2_core_foundation::CGSize;
+use objc2_core_foundation::{CFRetained, CGSize};
+use objc2_core_graphics::CGColorSpace;
 use objc2_foundation::NSObjectProtocol;
 use objc2_metal::MTLTextureType;
 use objc2_quartz_core::{CAMetalDrawable, CAMetalLayer};
@@ -91,8 +92,9 @@ impl crate::Surface for super::Surface {
         // opt-in to Metal EDR
         // EDR potentially more power used in display and more bandwidth, memory footprint.
         let wants_edr = config.format == wgt::TextureFormat::Rgba16Float;
-        if wants_edr != render_layer.wantsExtendedDynamicRangeContent() {
-            render_layer.setWantsExtendedDynamicRangeContent(wants_edr);
+        render_layer.setWantsExtendedDynamicRangeContent(wants_edr);
+        if let Some(color_space) = surface_color_space(config.format, wants_edr) {
+            render_layer.setColorspace(Some(&color_space));
         }
 
         // this gets ignored on iOS for certain OS/device combinations (iphone5s iOS 10.3)
@@ -154,4 +156,29 @@ impl crate::Surface for super::Surface {
     }
 
     unsafe fn discard_texture(&self, _texture: super::SurfaceTexture) {}
+}
+
+fn surface_color_space(
+    format: wgt::TextureFormat,
+    wants_edr: bool,
+) -> Option<CFRetained<CGColorSpace>> {
+    // A TextureFormat does not define the color space (sRGB, P3, LAB, etc). It only defines the
+    // transfer function:
+    // - Formats ending in "SRGB" use the sRGB non-linear transfer function (gamma).
+    // - All other formats use a linear transfer function.
+    //
+    // Always use the sRGB color space but respect the transfer function and extended dynamic range.
+    let linear = !format.is_srgb();
+    let name = match (wants_edr, linear) {
+        (false, false) => unsafe { objc2_core_graphics::kCGColorSpaceSRGB },
+        (false, true) => unsafe { objc2_core_graphics::kCGColorSpaceLinearSRGB },
+        (true, false) => unsafe { objc2_core_graphics::kCGColorSpaceExtendedSRGB },
+        (true, true) => unsafe { objc2_core_graphics::kCGColorSpaceExtendedLinearSRGB },
+    };
+
+    let color_space = CGColorSpace::with_name(Some(name));
+    if color_space.is_none() {
+        log::warn!("Failed to find color space '{name}'");
+    }
+    color_space
 }
