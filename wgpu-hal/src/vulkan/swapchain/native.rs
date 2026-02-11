@@ -165,8 +165,9 @@ impl Surface for NativeSurface {
             None => vk::SwapchainKHR::null(),
         };
 
-        let color_space = if config.format == wgt::TextureFormat::Rgba16Float {
-            // Enable wide color gamut mode
+        let color_space = if !config.format.is_srgb() {
+            // Match a linear TextureFormat with a linear colorspace.
+            // Always use extended because Vulkan lacks a non-extended linear sRGB. 
             // Vulkan swapchain for Android only supports DISPLAY_P3_NONLINEAR_EXT and EXTENDED_SRGB_LINEAR_EXT
             vk::ColorSpaceKHR::EXTENDED_SRGB_LINEAR_EXT
         } else {
